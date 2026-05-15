@@ -1,0 +1,6 @@
+numpy
+opencv-contrib-python
+pupil-apriltags
+pyrealsense2
+requests
+PyYAML

@@ -1,0 +1,13 @@
+name: cam-calibration
+channels:
+  - conda-forge
+dependencies:
+  - python=3.10
+  - pip
+  - numpy
+  - requests
+  - pyyaml
+  - pip:
+      - opencv-contrib-python
+      - pupil-apriltags
+      - pyrealsense2

@@ -1,0 +1,9 @@
+debug_frame/
+debug_frames/
+results/
+__pycache__/
+*.py[cod]
+external_camera_in_base*.json
+external_camera_in_base*/
+.agents/
+.codex/

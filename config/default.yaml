@@ -1,0 +1,49 @@
+# Robot pose endpoint. Required for calibration, not required for view_only.
+flask_url: "http://localhost:5000"
+pose_endpoint: "/getpos"
+robot_pose_timeout: 5.0
+
+# Marker settings. tag_size is the real marker side length in meters.
+tag_size: 0.015
+tag_id: 21
+# Prefer a specific backend once you know what marker you printed.
+marker_backend: "apriltag"  # auto, apriltag, or aruco
+tag_family: "tag16h5"  # tag25h9 tag36h10 tag36h11"
+aruco_dictionary: "auto"
+min_marker_perimeter_px: 120.0
+max_pose_error_px: 5.0
+stable_required_frames: 5
+disable_pose_stability_gate: false
+max_missing_detections: 5
+max_translation_jump_m: 0.03
+max_rotation_jump_deg: 30.0
+ee_to_tag: "examples/ee_to_tag_identity.json"
+
+# RealSense external camera settings. Leave serial empty to use the first camera.
+serial: "401622073044"
+width: 1280
+height: 720
+fps: 30
+warmup_frames: 30
+frame_timeout_ms: 10000
+max_frame_timeouts: 20
+
+# Calibration behavior.
+samples: 5
+sample_period: 0.2
+capture_mode: "manual"
+results_dir: "results"
+output: "external_camera_in_base.json"
+append_timestamp_to_output: true
+save_sample_images: true
+
+# Visualization and logging.
+debug_view: true
+view_only: false
+console_period: 0.5
+detector_quad_decimate: 1.0
+detector_quad_sigma: 0.0
+detector_refine_edges: true
+detector_decode_sharpening: 0.25
+suppress_detector_warnings: true
+snapshot_dir: "debug_frames"
