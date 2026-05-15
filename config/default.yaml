@@ -36,6 +36,7 @@ results_dir: "results"
 output: "external_camera_in_base.json"
 append_timestamp_to_output: true
 save_sample_images: true
+sample_image_mode: "overlay"  # overlay, raw, or both
 
 # Visualization and logging.
 debug_view: true

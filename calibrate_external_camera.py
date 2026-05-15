@@ -74,6 +74,7 @@ DEFAULT_CONFIG = {
     "output": "external_camera_in_base.json",
     "append_timestamp_to_output": True,
     "save_sample_images": True,
+    "sample_image_mode": "overlay",
     "debug_view": False,
     "view_only": False,
     "capture_mode": "auto",
@@ -128,9 +129,9 @@ def parse_args() -> argparse.Namespace:
         parents=[config_parser],
     )
     parser.set_defaults(**defaults, config=config_args.config)
-    parser.add_argument("--flask-url", help="Robot Flask base URL, for example http://192.168.1.10:5000")
+    parser.add_argument("--flask-url", help="Robot pose HTTP server base URL, for example http://192.168.1.10:5000")
     parser.add_argument("--pose-endpoint", help="Endpoint returning xyz and xyzw quaternion")
-    parser.add_argument("--robot-pose-timeout", type=float, help="Timeout in seconds for the robot pose Flask request")
+    parser.add_argument("--robot-pose-timeout", type=float, help="Timeout in seconds for the robot pose HTTP request")
     parser.add_argument("--tag-size", type=float, help="AprilTag side length in meters")
     parser.add_argument("--tag-id", type=int, help="Use only this AprilTag id")
     parser.add_argument("--marker-backend", choices=("auto", "apriltag", "aruco"), help="Marker detector backend")
@@ -165,11 +166,16 @@ def parse_args() -> argparse.Namespace:
         help="Append a timestamp to the output filename so repeated runs do not overwrite previous results",
     )
     parser.add_argument("--save-sample-images", action=argparse.BooleanOptionalAction, help="Save image frames for accepted samples")
+    parser.add_argument(
+        "--sample-image-mode",
+        choices=("overlay", "raw", "both"),
+        help="Save accepted sample images as overlay, raw, or both",
+    )
     parser.add_argument("--debug-view", action=argparse.BooleanOptionalAction, help="Show live detection overlay")
     parser.add_argument(
         "--view-only",
         action=argparse.BooleanOptionalAction,
-        help="Only show live AprilTag pose, do not call Flask or save calibration",
+        help="Only show live marker pose, do not call the robot pose provider or save calibration",
     )
     parser.add_argument(
         "--capture-mode",
@@ -654,12 +660,25 @@ def timestamped_output_path(path: str | Path, append_timestamp: bool) -> Path:
     return output.with_name(f"{output.stem}_{timestamp}{output.suffix}")
 
 
-def save_sample_image(image: np.ndarray, run_dir: Path, sample_index: int) -> Path:
+def save_sample_images(
+    raw_image: np.ndarray,
+    overlay_image: np.ndarray,
+    run_dir: Path,
+    sample_index: int,
+    mode: str,
+) -> dict[str, str]:
     directory = run_dir / "images"
     directory.mkdir(parents=True, exist_ok=True)
-    image_path = directory / f"sample_{sample_index:03d}.png"
-    cv2.imwrite(str(image_path), image)
-    return image_path
+    paths: dict[str, str] = {}
+    if mode in ("overlay", "both"):
+        overlay_path = directory / f"sample_{sample_index:03d}_overlay.png"
+        cv2.imwrite(str(overlay_path), overlay_image)
+        paths["overlay"] = str(overlay_path)
+    if mode in ("raw", "both"):
+        raw_path = directory / f"sample_{sample_index:03d}_raw.png"
+        cv2.imwrite(str(raw_path), raw_image)
+        paths["raw"] = str(raw_path)
+    return paths
 
 
 def is_capture_key(key: int) -> bool:
@@ -889,6 +908,7 @@ def main() -> int:
                 print("Collecting calibration samples. Keep the tag visible and move only between samples if needed.")
             last_sample_time = 0.0
             last_console_time = 0.0
+            overlay: np.ndarray | None = None
             while args.view_only or len(samples) < args.samples:
                 frame = wait_for_color_frame(stream, args.max_frame_timeouts, "capture")
                 if frame is None:
@@ -988,6 +1008,7 @@ def main() -> int:
                     last_console_time = now
 
                 key = -1
+                overlay = None
                 if show_view:
                     overlay = draw_detection(
                         frame,
@@ -1025,7 +1046,7 @@ def main() -> int:
                     try:
                         t_base_ee = fetch_robot_pose(args.flask_url, args.pose_endpoint, args.robot_pose_timeout)
                     except requests.RequestException as exc:
-                        print(f"Skipped sample: failed to fetch robot pose from Flask ({exc}).")
+                        print(f"Skipped sample: failed to fetch robot pose from HTTP provider ({exc}).")
                         last_sample_time = now
                         continue
                     except ValueError as exc:
@@ -1035,9 +1056,26 @@ def main() -> int:
                     t_base_cam = t_base_ee @ t_ee_tag @ invert_transform(t_cam_tag)
                     samples.append(t_base_cam)
                     sample_index = len(samples)
-                    image_path = None
+                    image_paths: dict[str, str] = {}
                     if args.save_sample_images:
-                        image_path = save_sample_image(frame, run_dir, sample_index)
+                        sample_overlay = overlay
+                        if sample_overlay is None:
+                            sample_overlay = draw_detection(
+                                frame,
+                                detection,
+                                all_detections,
+                                t_cam_tag,
+                                latest_t_base_cam,
+                                stream.camera_params,
+                                args.tag_size,
+                                len(samples),
+                                args.samples,
+                                args.capture_mode,
+                                args.view_only,
+                                stable_count,
+                                args.stable_required_frames,
+                            )
+                        image_paths = save_sample_images(frame, sample_overlay, run_dir, sample_index, args.sample_image_mode)
                     sample_records.append(
                         {
                             "index": sample_index,
@@ -1047,7 +1085,7 @@ def main() -> int:
                                 "dictionary": detection.dictionary,
                                 "pose_error": detection.pose_err,
                             },
-                            "image": str(image_path) if image_path else None,
+                            "images": image_paths,
                             "t_camera_marker": to_serializable_result(t_cam_tag),
                             "t_base_external_camera": to_serializable_result(t_base_cam),
                         }
@@ -1096,7 +1134,7 @@ def main() -> int:
         "t_ee_tag_used": to_serializable_result(t_ee_tag),
         "samples": sample_records,
         "convention": {
-            "robot_pose": "T_base_ee from Flask endpoint, quaternion order xyzw",
+            "robot_pose": "T_base_ee from robot pose HTTP endpoint, quaternion order xyzw",
             "marker_pose": "T_camera_marker from AprilTag or ArUco detection",
             "formula": "T_base_camera = T_base_ee * T_ee_tag * inverse(T_camera_marker)",
         },
